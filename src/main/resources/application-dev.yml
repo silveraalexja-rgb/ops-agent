@@ -1,0 +1,16 @@
+# 默认 profile：H2 内存库，克隆下来直接能跑，不需要装 MySQL / Redis
+spring:
+  datasource:
+    url: jdbc:h2:mem:opsagent;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      platform: h2       # 让 Spring 去找 schema-h2.sql / data-h2.sql
+      mode: always
+      encoding: UTF-8
+  h2:
+    console:
+      enabled: true      # 打开 http://localhost:8080/h2-console 可以直接看表
+      path: /h2-console

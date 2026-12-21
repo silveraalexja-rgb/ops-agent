@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ops Agent · 运维排障智能体</title>
+    <style>
+        :root {
+            --bg: #f6f7f9;
+            --panel: #ffffff;
+            --border: #e3e6ea;
+            --text: #1f2329;
+            --muted: #6b7280;
+            --accent: #2563eb;
+            --accent-soft: #eff4ff;
+            --ok: #16a34a;
+            --warn: #d97706;
+            --err: #dc2626;
+            --mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Consolas, monospace;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                         "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .app { display: flex; height: 100vh; }
+
+        /* ---------- 左侧栏 ---------- */
+        aside {
+            width: 300px;
+            flex-shrink: 0;
+            background: var(--panel);
+            border-right: 1px solid var(--border);
+            padding: 20px 16px;
+            overflow-y: auto;
+        }
+        aside h1 { font-size: 16px; margin: 0 0 2px; letter-spacing: .3px; }
+        aside .sub { color: var(--muted); font-size: 12px; margin: 0 0 20px; }
+        .section-title {
+            font-size: 11px; text-transform: uppercase; letter-spacing: .8px;
+            color: var(--muted); margin: 18px 0 8px; font-weight: 600;
+        }
+        .tool {
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 10px;
+            margin-bottom: 6px;
+            cursor: pointer;
+            transition: background .15s, border-color .15s;
+        }
+        .tool:hover { background: var(--accent-soft); border-color: #c7d7f5; }
+        .tool .name { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+        .tool .desc { color: var(--muted); font-size: 11px; margin-top: 2px;
+                      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .badge { font-size: 10px; padding: 0 5px; border-radius: 4px; margin-left: 6px;
+                 vertical-align: 1px; font-weight: 600; }
+        .badge.low { background: #e8f5ec; color: var(--ok); }
+        .badge.high { background: #fdeaea; color: var(--err); }
+        .hint { color: var(--muted); font-size: 11px; margin-top: 10px; line-height: 1.5; }
+
+        /* ---------- 主区域 ---------- */
+        main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+        #chat { flex: 1; overflow-y: auto; padding: 28px 0; }
+        .wrap { max-width: 780px; margin: 0 auto; padding: 0 24px; }
+
+        .row { margin-bottom: 18px; display: flex; }
+        .row.user { justify-content: flex-end; }
+        .bubble {
+            max-width: 88%;
+            padding: 10px 14px;
+            border-radius: 10px;
+            word-break: break-word;
+        }
+        /* 只有用户消息需要保留换行。
+           如果加在 .bubble 上，模板里的缩进和空行也会被渲染成大块空白。 */
+        .row.user .bubble {
+            background: var(--accent);
+            color: #fff;
+            border-bottom-right-radius: 3px;
+            white-space: pre-wrap;
+        }
+        .row.bot .bubble { background: var(--panel); border: 1px solid var(--border);
+                           border-bottom-left-radius: 3px; width: 100%; max-width: 100%; }
+
+        .status { display: flex; align-items: center; gap: 7px; color: var(--muted);
+                  font-size: 12px; margin-bottom: 8px; }
+        .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+               animation: pulse 1.2s infinite; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+        .toolcard {
+            border: 1px solid var(--border); border-left: 3px solid var(--accent);
+            border-radius: 6px; margin: 8px 0; overflow: hidden; background: #fbfcfd;
+        }
+        .toolcard.failed { border-left-color: var(--err); }
+        .toolcard .head { display: flex; align-items: center; gap: 8px;
+                          padding: 6px 10px; font-size: 12px; cursor: pointer; }
+        .toolcard .head .fn { font-family: var(--mono); font-weight: 600; }
+        .toolcard .head .ms { margin-left: auto; color: var(--muted); font-size: 11px; }
+        .toolcard .args, .toolcard .out {
+            font-family: var(--mono); font-size: 11px; padding: 6px 10px;
+            border-top: 1px solid var(--border); white-space: pre-wrap;
+            word-break: break-all; max-height: 180px; overflow-y: auto; color: #374151;
+        }
+        .toolcard .args { background: #f3f4f6; }
+        .toolcard .out { background: #fff; }
+        .spin { width: 10px; height: 10px; border: 2px solid #c7d7f5; border-top-color: var(--accent);
+                border-radius: 50%; animation: spin .7s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .answer { white-space: pre-wrap; }
+        .answer strong { font-weight: 700; }
+        .err { color: var(--err); }
+
+        /* ---------- 输入区 ---------- */
+        .composer { border-top: 1px solid var(--border); background: var(--panel); padding: 14px 0 18px; }
+        .composer .wrap { display: flex; gap: 10px; align-items: flex-end; }
+        textarea {
+            flex: 1; resize: none; height: 52px; max-height: 160px;
+            padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+            font-family: inherit; font-size: 14px; outline: none; line-height: 1.5;
+        }
+        textarea:focus { border-color: var(--accent); }
+        button {
+            padding: 0 18px; height: 52px; border: none; border-radius: 8px;
+            background: var(--accent); color: #fff; font-size: 14px; font-weight: 600;
+            cursor: pointer; transition: opacity .15s; flex-shrink: 0;
+        }
+        button:disabled { opacity: .4; cursor: not-allowed; }
+        button.ghost { background: #fff; color: var(--err); border: 1px solid var(--border); }
+        .examples { max-width: 780px; margin: 0 auto; padding: 0 24px 8px;
+                    display: flex; gap: 8px; flex-wrap: wrap; }
+        .chip { font-size: 12px; padding: 4px 10px; border-radius: 20px; background: #fff;
+                border: 1px solid var(--border); cursor: pointer; color: var(--muted); }
+        .chip:hover { border-color: var(--accent); color: var(--accent); }
+        #schema { font-family: var(--mono); font-size: 11px; white-space: pre-wrap;
+                  background: #0f172a; color: #cbd5e1; padding: 12px; border-radius: 8px;
+                  margin-top: 10px; display: none; max-height: 420px; overflow: auto; }
+    </style>
+</head>
+<body>
+<div class="app">
+    <aside>
+        <h1>Ops Agent</h1>
+        <p class="sub">运维排障智能体 · ReAct 工具调用</p>
+
+        <div class="section-title">已注册工具</div>
+        <div id="tools" style="color:var(--muted);font-size:12px">加载中…</div>
+        <div class="hint">点击工具名可以看它自动生成的 JSON Schema —— 这就是模型"看到的说明书"。</div>
+        <pre id="schema"></pre>
+
+        <div class="section-title">调试信息</div>
+        <div class="hint" id="health">—</div>
+    </aside>
+
+    <main>
+        <div id="chat">
+            <div class="wrap" id="start">
+                <div class="row bot">
+                    <div class="bubble">你好，我是运维排障助手。可以问我：<br>
+                        「checkout-01 的 CPU 有点高，帮我看看怎么回事」<br><br>
+                        我会先查服务器状态、再查慢查询日志、最后翻运维手册，然后给你结论。
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="examples" id="examples">
+            <span class="chip">checkout-01 CPU 飙高，帮我排查</span>
+            <span class="chip">现在都有哪些服务器？</span>
+            <span class="chip">帮我重启 checkout-01 上的 checkout-api</span>
+        </div>
+
+        <div class="composer">
+            <div class="wrap">
+                <textarea id="input" placeholder="描述你遇到的问题…"></textarea>
+                <button id="cancel" class="ghost" disabled>取消</button>
+                <button id="send">发送</button>
+            </div>
+        </div>
+    </main>
+</div>
+
+<script>
+    /* ============================================================
+     * 前端只有三件事：
+     *  1. 提交问题 -> 拿到 taskId
+     *  2. 用 EventSource 订阅 SSE -> 按事件类型渲染
+     *  3. 处理取消
+     * ============================================================ */
+
+    const chatEl = document.getElementById('chat');
+    const inputEl = document.getElementById('input');
+    const sendEl = document.getElementById('send');
+    const cancelEl = document.getElementById('cancel');
+
+    let sessionId = null;
+    let currentTaskId = null;
+    let eventSource = null;
+
+    // ---------- 工具清单 ----------
+    fetch('/api/tools').then(r => r.json()).then(list => {
+        const box = document.getElementById('tools');
+        box.innerHTML = '';
+        list.forEach(t => {
+            const div = document.createElement('div');
+            div.className = 'tool';
+            div.innerHTML = `<div class="name">${t.name}<span class="badge ${t.risk === 'HIGH' ? 'high' : 'low'}">${
+                t.risk === 'HIGH' ? '高危' : '只读'}</span></div>
+                             <div class="desc">${escapeHtml(t.description)}</div>`;
+            div.onclick = () => {
+                const pre = document.getElementById('schema');
+                const visible = pre.style.display === 'block';
+                pre.textContent = JSON.stringify(t.function, null, 2);
+                pre.style.display = visible ? 'none' : 'block';
+            };
+            box.appendChild(div);
+        });
+    });
+
+    fetch('/api/health').then(r => r.json()).then(h => {
+        document.getElementById('health').textContent =
+            `模型: ${h.llm}　工具数: ${h.toolCount}`;
+    });
+
+    // ---------- 发送 ----------
+    async function ensureSession() {
+        if (sessionId) return sessionId;
+        const res = await fetch('/api/sessions', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({title: '浏览器会话'})
+        });
+        const session = await res.json();
+        sessionId = session.id;
+        return sessionId;
+    }
+
+    async function send() {
+        const text = inputEl.value.trim();
+        if (!text || currentTaskId) return;
+
+        inputEl.value = '';
+        appendRow('user', `<div class="bubble">${escapeHtml(text)}</div>`);
+        setBusy(true);
+
+        try {
+            const sid = await ensureSession();
+            const res = await fetch('/api/chat/ask', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({sessionId: sid, message: text})
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                appendRow('bot', `<div class="bubble err">请求失败：${escapeHtml(err.message || res.status)}</div>`);
+                setBusy(false);
+                return;
+            }
+            const data = await res.json();
+            currentTaskId = data.taskId;
+            subscribe(data.taskId);
+        } catch (e) {
+            appendRow('bot', `<div class="bubble err">网络异常：${escapeHtml(String(e))}</div>`);
+            setBusy(false);
+        }
+    }
+
+    // ---------- 订阅 SSE ----------
+    function subscribe(taskId) {
+        const bubble = document.createElement('div');
+        bubble.className = 'row bot';
+        bubble.innerHTML = `<div class="bubble">
+            <div class="status"><span class="dot"></span><span class="status-text">正在思考…</span></div>
+            <div class="tools"></div>
+            <div class="answer"></div>
+        </div>`;
+        chatEl.appendChild(bubble);
+        scrollBottom();
+
+        const statusText = bubble.querySelector('.status-text');
+        const dot = bubble.querySelector('.dot');
+        const toolsBox = bubble.querySelector('.tools');
+        const answerBox = bubble.querySelector('.answer');
+        const cards = {};
+
+        eventSource = new EventSource(`/api/chat/stream/${taskId}`);
+
+        eventSource.onmessage = (e) => {
+            const ev = JSON.parse(e.data);
+
+            switch (ev.type) {
+                case 'step':
+                    statusText.textContent = ev.data.message;
+                    break;
+
+                case 'tool_call': {
+                    // 模型在调工具之前吐的文字是"思考过程"，不能当最终答案，
+                    // 所以这里把它清掉，避免最终答案里混进半截废话
+                    answerBox.textContent = '';
+                    statusText.textContent = `正在调用 ${ev.data.name}`;
+                    const card = document.createElement('div');
+                    card.className = 'toolcard';
+                    card.innerHTML = `
+                        <div class="head">
+                            <span class="spin"></span>
+                            <span class="fn">${escapeHtml(ev.data.name)}</span>
+                            <span class="ms">执行中…</span>
+                        </div>
+                        <div class="args">${escapeHtml(prettyArgs(ev.data.arguments))}</div>`;
+                    toolsBox.appendChild(card);
+                    cards[ev.data.callId] = card;
+                    break;
+                }
+
+                case 'tool_result': {
+                    const card = cards[ev.data.callId];
+                    if (!card) break;
+                    if (!ev.data.success) card.classList.add('failed');
+                    const head = card.querySelector('.head');
+                    head.querySelector('.spin')?.remove();
+                    head.insertAdjacentHTML('afterbegin',
+                        `<span>${ev.data.success ? '✅' : '❌'}</span>`);
+                    head.querySelector('.ms').textContent = `${ev.data.costMs} ms`;
+                    card.insertAdjacentHTML('beforeend',
+                        `<div class="out">${escapeHtml(ev.data.output)}</div>`);
+                    statusText.textContent = '正在整理结果…';
+                    break;
+                }
+
+                case 'delta':
+                    answerBox.textContent += ev.data.text;
+                    scrollBottom();
+                    break;
+
+                case 'done':
+                    dot.style.display = 'none';
+                    statusText.textContent = (ev.data.cancelled ? '已取消' : '完成')
+                        + (ev.data.totalTokens ? ` · ${ev.data.totalTokens} tokens` : '');
+                    if (ev.data.content) {
+                        answerBox.innerHTML = formatMarkdown(ev.data.content);
+                    }
+                    if (ev.data.cancelled) {
+                        answerBox.innerHTML = '<span style="color:var(--warn)">（本次执行已被取消）</span>';
+                    }
+                    closeStream();
+                    break;
+
+                case 'error':
+                    dot.style.display = 'none';
+                    statusText.textContent = '出错了';
+                    answerBox.innerHTML = `<span class="err">${escapeHtml(ev.data.message)}</span>`;
+                    closeStream();
+                    break;
+            }
+            scrollBottom();
+        };
+
+        eventSource.onerror = () => {
+            // 服务端 complete 之后浏览器会触发一次 error，属于正常关闭
+            closeStream();
+            statusText.textContent = '连接已关闭';
+            dot.style.display = 'none';
+        };
+    }
+
+    function closeStream() {
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+        currentTaskId = null;
+        setBusy(false);
+    }
+
+    // ---------- 取消 ----------
+    cancelEl.onclick = async () => {
+        if (!currentTaskId) return;
+        await fetch(`/api/chat/cancel/${currentTaskId}`, {method: 'POST'});
+        cancelEl.disabled = true;
+    };
+
+    // ---------- 小工具 ----------
+    function setBusy(busy) {
+        sendEl.disabled = busy;
+        cancelEl.disabled = !busy;
+    }
+
+    function appendRow(kind, html) {
+        const row = document.createElement('div');
+        row.className = `row ${kind}`;
+        row.innerHTML = html;
+        chatEl.appendChild(row);
+        scrollBottom();
+    }
+
+    function scrollBottom() {
+        chatEl.scrollTop = chatEl.scrollHeight;
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    }
+
+    function prettyArgs(args) {
+        try { return JSON.stringify(JSON.parse(args)); } catch { return args; }
+    }
+
+    // 极简 markdown：**加粗** 和换行，够用了
+    function formatMarkdown(text) {
+        return escapeHtml(text)
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/`(.+?)`/g, '<code>$1</code>');
+    }
+
+    // ---------- 交互 ----------
+    sendEl.onclick = send;
+    inputEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            send();
+        }
+    });
+    document.querySelectorAll('.chip').forEach(chip => {
+        chip.onclick = () => {
+            inputEl.value = chip.textContent;
+            send();
+        };
+    });
+</script>
+</body>
+</html>

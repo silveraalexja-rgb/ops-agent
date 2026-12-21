@@ -1,0 +1,58 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ops-agent
+  profiles:
+    active: dev
+  mvc:
+    async:
+      # SSE 长连接，必须关掉 Spring MVC 默认的 30s 异步超时，否则流会被掐断
+      request-timeout: -1
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      # 没装 Redis 时会快速失败并降级为本地计数，不要让它卡住请求
+      timeout: 500ms
+      connect-timeout: 500ms
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    # 想看清楚 MyBatis-Plus 生成了什么 SQL，把下面这行打开
+    # log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: assign_id        # 雪花 ID，插入时由 MyBatis-Plus 生成
+      table-underline: true     # 实体驼峰 -> 表名下划线
+
+logging:
+  level:
+    com.example.opsagent: DEBUG
+
+# ===== 本项目自己的配置，全部绑定到 AgentProperties =====
+agent:
+  llm:
+    # mock  : 不调真实模型，按脚本返回工具调用，用来零配置跑通全流程
+    # openai: 走 OpenAI 兼容协议（DeepSeek / 通义 / 智谱都支持），需要填 api-key
+    provider: mock
+    base-url: https://api.deepseek.com
+    api-key: ${DEEPSEEK_API_KEY:}
+    model: deepseek-chat
+    temperature: 0.2
+    timeout-seconds: 120
+  loop:
+    max-steps: 6                # 最多几轮"模型->工具->模型"，防止死循环
+    max-tokens-per-task: 8000
+    tool-timeout-seconds: 10    # 单个工具的执行超时
+    history-messages: 20        # 最多带多少条历史消息给模型
+    history-chars: 8000         # 历史消息总字符预算，超了就丢最老的
+    parallel-tools: true        # 一轮里有多个工具调用时是否并行执行
+  rate-limit:
+    enabled: false              # 打开后每个调用方每小时最多 permitsPerHour 次
+    permits-per-hour: 100
+
+
